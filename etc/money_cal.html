@@ -102,7 +102,7 @@
     <div class="right">
       <button class="btn" id="tab1Next">확인 및 다음 ▶</button>
     </div>
-    <div class="note small">※ 수업료 배분은 <b>과목별 총 수업시간</b> 기준으로 계산됩니다.</div>
+    <div class="note small">※ 총 수업료는 과목별 총 수업시간 × 시간당 수업료로 구하고, 학생 배분은 <b>수강 과목 수</b> 기준으로 계산됩니다.</div>
   </section>
 
   <!-- TAB 2 -->
@@ -138,7 +138,7 @@
     <div class="row">
       <div class="note">
         <div><b>수강료 합계</b>: <span id="totalTuition">-</span></div>
-        <div class="small">배분 로직: 수강 총시간에 비례해 배분한 뒤, 학생별 단가를 가장 가까운 100원으로 조정합니다. 같은 과목 구성이면 같은 단가를 적용합니다.</div>
+        <div class="small">배분 로직: 수강 과목 수에 비례해 배분한 뒤, 학생별 단가를 가장 가까운 100원으로 조정합니다. 같은 과목 구성이면 같은 단가를 적용합니다.</div>
       </div>
     </div>
 
@@ -257,7 +257,7 @@
       <button class="btn" onclick="window.print()">인쇄</button>
     </div>
     <div class="note small">
-      ※ 같은 과목 구성의 학생은 지원금액 + 최종 납부액이 같습니다. 수강료와 산출 수용비 단가는 가장 가까운 100원으로 조정합니다. 전액 지원 학생의 산출 수용비는 지원금에 포함되어 본인 부담 수용비가 0원입니다.<br> 학생별 과목 교차 셀은 학생의 전체 수강료를 <b>해당 학생이 수강한 과목의 총시간 비율</b>로 분해한 표기이며, 과목별 열 합계가 과목 총비용과 일치하지 않을 수 있습니다.
+      ※ 같은 과목 구성의 학생은 지원금액 + 최종 납부액이 같습니다. 수강료와 산출 수용비 단가는 가장 가까운 100원으로 조정합니다. 전액 지원 학생의 산출 수용비는 지원금에 포함되어 본인 부담 수용비가 0원입니다.<br> 학생별 과목 교차 셀은 학생의 전체 수강료를 <b>해당 학생이 수강한 과목 수로 균등하게</b> 분해한 표기이며, 과목별 열 합계가 과목 총비용과 일치하지 않을 수 있습니다.
     </div>
   </section>
 </div>
@@ -274,7 +274,7 @@ const state = {
   // computed:
   totalTuition: 0,              // 원금(반올림 전)
   totalTuitionRounded: 0,       // 학생별 100원 단가 조정 후 합계
-  hoursByStudent: [],           // H_i
+  hoursByStudent: [],           // H_i = 학생별 수강 과목 수(배분 가중치)
   baseFeeRaw: [],               // unrounded
   baseFeeRounded: [],           // 학생별 가장 가까운 100원 단가
   perCellAlloc: [],             // [{ subjName: amount, ... }]
@@ -623,15 +623,14 @@ function computeAllocations(){
   state.totalTuition = total;
   state.totalTuitionRounded = r100(total);
 
-  // 학생 가중치: '수강한 과목의 총 수업시간' 합
+  // 학생 가중치: '수강한 과목 수' (1번 탭에 정의된 과목만)
   const subjIndex = new Map(state.subjects.map(s=>[s.name, s]));
   const H = state.students.map(st=>{
     let h=0;
     for(const [sn,t] of Object.entries(st.takes)){
       if(!t) continue;
-      const subj = subjIndex.get(sn);
-      if(!subj) continue;
-      h += (subj.totalHours || 0);
+      if(!subjIndex.has(sn)) continue;
+      h += 1;
     }
     return h;
   });
@@ -642,18 +641,18 @@ function computeAllocations(){
   const baseRaw = H.map(h=> Htot>0 ? total * (h/Htot) : 0);
   state.baseFeeRaw = baseRaw;
 
-  // 학생×과목 표시용 분해: 해당 학생이 수강한 과목들의 '총 수업시간' 비율로 분해
+  // 학생×과목 표시용 분해: 해당 학생이 수강한 과목 수로 균등 분해
   const perCell = state.students.map((st,idx)=>{
     const rowAlloc={};
-    const studentHours = H[idx];
+    const subjectCount = H[idx];
     const base = baseRaw[idx];
-    if(studentHours<=0){
+    if(subjectCount<=0){
       for(const s of state.subjects) rowAlloc[s.name]=0;
       return rowAlloc;
     }
     for(const s of state.subjects){
       if(st.takes[s.name]){
-        const part = base * ((s.totalHours || 0) / studentHours);
+        const part = base / subjectCount;
         rowAlloc[s.name] = part;
       }else{
         rowAlloc[s.name] = 0;
@@ -680,7 +679,7 @@ function settlementFor(i){
 }
 
 function computeFacilityAllocations(){
-  // 지원율과 무관하게 기존 수강시간 가중치를 사용한다.
+  // 지원율과 무관하게 수강료와 같은 가중치(수강 과목 수)를 사용한다.
   const totalHours = state.hoursByStudent.reduce((a,b)=>a+b,0);
   const poolRaw = state.totalTuition * state.facilityPct/100;
   state.facilityAlloc = state.hoursByStudent.map(h=>r100(totalHours>0 ? poolRaw*h/totalHours : 0));
