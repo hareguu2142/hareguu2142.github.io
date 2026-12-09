@@ -117,7 +117,7 @@
       <div>
         <label>학생 CSV 업로드</label>
         <input type="file" id="csvFile" accept=".csv,.xls,.xlsx">
-        <div class="muted small">헤더 예시: <code>학번,이름,국어,수학,영어,...</code> / 값: <code>o</code> 또는 비공백 = 수강</div>
+        <div class="muted small">헤더 예시: <code>학번,이름,국어,수학,영어,...</code> / 값: 대문자 <code>O</code> = 수강, 빈칸 = 미수강 (그 외 값은 업로드 거부)</div>
         <button type="button" class="btn ghost" onclick="window.location.href='money_cal_sample.xlsx'">샘플 다운로드</button>
       </div>
       <div>
@@ -532,8 +532,6 @@ function handleCSV(e){
 }
 
 function processParsed(headers, rows){
-  csvHeaders = headers;
-  window.__csvCache = {headers, rows};
   const subjSet = new Set(state.subjects.map(s=>s.name));
   const idIdx = headers.findIndex(h=>String(h).trim()==="학번");
   const nameIdx = headers.findIndex(h=>String(h).trim()==="이름");
@@ -544,6 +542,23 @@ function processParsed(headers, rows){
   const subjectCols = headers
     .map((h,i)=>({h:String(h).trim(),i}))
     .filter(o=>o.i!==idIdx && o.i!==nameIdx);
+
+  // 데이터 유효성: 정의된 과목 칸은 빈칸 또는 대문자 O만 허용
+  const errors = validateEnrollCells(rows, subjectCols.filter(sc=>subjSet.has(sc.h)), idIdx, nameIdx);
+  if(errors.length){
+    const shown = errors.slice(0,10).map(e=>`· ${e.row}행 (${e.id} ${e.name}) ${e.subj}: "${e.val}"`);
+    if(errors.length>10) shown.push(`· 외 ${errors.length-10}건`);
+    alert(`수강 표시는 빈칸 또는 대문자 O만 입력할 수 있습니다.\n잘못된 칸 ${errors.length}개를 고친 뒤 다시 업로드하세요.\n\n${shown.join("\n")}`);
+    document.querySelector('#csvSummary').innerHTML =
+      `<span class="danger-text">업로드 실패: 잘못된 칸 ${errors.length}개</span><br>` +
+      shown.map(s=>s.replace(/</g,"&lt;")).join("<br>") +
+      `<br><span class="small">기존에 불러온 학생 자료는 그대로 유지됩니다.</span>`;
+    document.querySelector('#csvFile').value = "";
+    return;
+  }
+
+  csvHeaders = headers;
+  window.__csvCache = {headers, rows};
 
   const students=[];
   rows.forEach((cells,rowIdx)=>{
@@ -602,10 +617,22 @@ function splitCSVLine(line){
   out.push(cur);
   return out;
 }
+// 수강 표시: 대문자 O = 수강, 빈칸 = 미수강
 function isEnrolled(v){
-  if(!v) return false;
-  const s = String(v).trim().toLowerCase();
-  return !!s && s!=="0" && s!=="x" && s!=="no" && s!=="n";
+  return String(v??"").trim()==="O";
+}
+function validateEnrollCells(rows, cols, idIdx, nameIdx){
+  const errors=[];
+  rows.forEach((cells,rowIdx)=>{
+    const id = String(cells[idIdx]??"").trim();
+    const name = String(cells[nameIdx]??"").trim();
+    if(!id && !name) return; // 빈 줄은 무시
+    cols.forEach(sc=>{
+      const val = String(cells[sc.i]??"").trim();
+      if(val!=="" && val!=="O") errors.push({row: rowIdx+2, id, name, subj: sc.h, val});
+    });
+  });
+  return errors;
 }
 function renderStudentsPreview(headers, rows){
   const thead = document.querySelector('#studentsPreview thead');
