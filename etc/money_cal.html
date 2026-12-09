@@ -53,6 +53,12 @@
 <header>
   <h1>방과후 정산 도우미</h1>
   <div class="sub">과목·학생 CSV를 넣고, 수강료/지원금/수용비까지 한 번에 계산하세요. <span class="badge" id="saveBadge" style="display:none">자동 저장됨</span></div>
+  <div class="row" style="margin-top:10px">
+    <button class="btn ghost" id="exportJSON">JSON 내보내기</button>
+    <button class="btn ghost" id="importJSONBtn">JSON 불러오기</button>
+    <input type="file" id="importJSON" accept=".json,application/json" style="display:none">
+    <div class="muted small">지금까지 입력한 과목·학생·지원율·수용비율을 파일로 저장하거나 다시 불러옵니다.</div>
+  </div>
 </header>
 
 <div class="container">
@@ -328,20 +334,23 @@ function showSavedBadge(){
   showSavedBadge._t = setTimeout(()=> b.style.display='none', 1200);
 }
 
+function buildSnapshot(){
+  return {
+    version: 2,
+    currentTab,
+    memo: state.memo,
+    defaultRate: state.defaultRate,
+    subjects: state.subjects,
+    students: state.students,
+    discounts: state.discounts,
+    facilityPct: state.facilityPct,
+    csv: window.__csvCache,
+  };
+}
+
 function saveProgress(){
   try{
-    const snapshot = {
-      version: 2,
-      currentTab,
-      memo: state.memo,
-      defaultRate: state.defaultRate,
-      subjects: state.subjects,
-      students: state.students,
-      discounts: state.discounts,
-      facilityPct: state.facilityPct,
-      csv: window.__csvCache,
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(buildSnapshot()));
     showSavedBadge();
   }catch(e){ console.warn('저장 실패:', e); }
 }
@@ -883,13 +892,72 @@ function escapeCSV(v){
   const s = String(v??"");
   return (/[",\n]/.test(s)) ? `"${s.replace(/"/g,'""')}"` : s;
 }
-function download(filename, content){
-  const blob = new Blob([content], {type:"text/csv;charset=utf-8;"});
+function download(filename, content, type="text/csv;charset=utf-8;"){
+  const blob = new Blob([content], {type});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
 }
+
+/* ---------- JSON Export / Import ---------- */
+document.querySelector('#exportJSON').addEventListener('click', ()=>{
+  // 아직 change 이벤트가 나지 않은 입력값도 반영
+  readSubjectsFromTable();
+  state.memo = document.querySelector('#memo').value.trim();
+  const rate = +document.querySelector('#defaultRate').value;
+  if(rate>=0) state.defaultRate = rate;
+
+  const snap = {...buildSnapshot(), exportedAt: new Date().toISOString()};
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+  const label = (state.memo || '').replace(/[\\/:*?"<>|\s]+/g,'_').slice(0,40);
+  const filename = `방과후정산_${label ? label+'_' : ''}${stamp}.json`;
+  download(filename, JSON.stringify(snap, null, 2), "application/json;charset=utf-8;");
+  saveProgress();
+});
+
+document.querySelector('#importJSONBtn').addEventListener('click', ()=>{
+  document.querySelector('#importJSON').click();
+});
+
+document.querySelector('#importJSON').addEventListener('change', (e)=>{
+  const file = e.target.files[0];
+  e.target.value = ''; // 같은 파일을 다시 고를 수 있게
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = ()=>{
+    let snap;
+    try{
+      snap = JSON.parse(String(reader.result).replace(/^﻿/,''));
+    }catch(err){
+      alert("JSON 파일 형식이 올바르지 않습니다.");
+      return;
+    }
+    if(!snap || typeof snap!=='object' || !snap.version || !Array.isArray(snap.subjects)){
+      alert("방과후 정산 도우미에서 내보낸 JSON 파일이 아닙니다.");
+      return;
+    }
+    if(snap.students!=null && !Array.isArray(snap.students)){
+      alert("JSON의 학생 자료 형식이 올바르지 않습니다.");
+      return;
+    }
+    const nStu = (snap.students||[]).length;
+    if(!confirm(`과목 ${snap.subjects.length}개, 학생 ${nStu}명 자료를 불러옵니다.\n현재 입력한 내용은 덮어씌워집니다. 계속할까요?`)) return;
+
+    // 학생 자료가 없으면 비활성 탭으로 이동하지 않도록 1번 탭에서 시작
+    if(!nStu) snap.currentTab = 1;
+    delete snap.exportedAt;
+    try{
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(snap));
+    }catch(err){
+      alert("불러온 자료를 저장하지 못했습니다: " + err.message);
+      return;
+    }
+    location.reload();
+  };
+  reader.readAsText(file, "utf-8");
+});
 
 /* ---------- INIT ---------- */
 function bootstrap(){
